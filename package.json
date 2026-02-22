@@ -1,0 +1,13 @@
+{
+  "name": "bun-mtls-memory-leak",
+  "version": "1.0.0",
+  "description": "Minimal reproduction: memory leak when making HTTPS/mTLS fetch() requests in Bun",
+  "scripts": {
+    "test": "docker compose up --build"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "latest",
+    "tsx": "latest"
+  }
+}

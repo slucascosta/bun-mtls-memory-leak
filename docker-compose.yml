@@ -1,0 +1,89 @@
+services:
+  setup:
+    image: alpine:latest
+    volumes:
+      - ./data:/data
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        apk add --no-cache openssl
+        if [ ! -f /data/certs/server.key ] || [ ! -f /data/certs/server.crt ]; then
+          mkdir -p /data/certs
+          echo 'Generating mTLS certificates...'
+          openssl req -x509 -newkey rsa:2048 \
+            -keyout /data/certs/server.key \
+            -out /data/certs/server.crt \
+            -days 365 -nodes \
+            -subj '/CN=server' \
+            -addext 'subjectAltName=DNS:localhost,DNS:server'
+          chmod 644 /data/certs/*
+        else
+          echo 'Certificates already exist, skipping generation.'
+        fi
+
+  server:
+    build:
+      context: .
+      target: bun
+    command: bun tests/server.ts
+    ports:
+      - "8443:8443"
+    env_file:
+      - .env
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "bun", "-e", "await fetch('https://localhost:8443/', { tls: { rejectUnauthorized: false } })"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  # Control test: HTTPS fetch without client cert — should NOT leak
+  test-http:
+    build:
+      context: .
+      target: bun
+    command: bun tests/test-http.ts
+    env_file:
+      - .env
+    depends_on:
+      server:
+        condition: service_healthy
+    mem_limit: 512m
+
+  # Leak test: HTTPS fetch with client cert (mTLS) — expected to leak
+  test-mtls:
+    build:
+      context: .
+      target: bun
+    command: bun tests/test-mtls.ts
+    env_file:
+      - .env
+    depends_on:
+      test-http:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/app/data
+    mem_limit: 512m
+
+  # Comparison: Node.js mTLS — should NOT leak
+  test-node-mtls:
+    build:
+      context: .
+      target: node
+    command: tsx tests/test-node-mtls.ts
+    environment:
+      - NODE_OPTIONS=--expose-gc
+    env_file:
+      - .env
+    depends_on:
+      test-mtls:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/app/data
+    mem_limit: 512m
